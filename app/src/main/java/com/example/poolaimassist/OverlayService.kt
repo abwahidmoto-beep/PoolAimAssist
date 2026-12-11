@@ -1,3 +1,4 @@
+
 package com.example.poolaimassist
 
 import android.app.Notification
@@ -20,8 +21,6 @@ import androidx.core.app.NotificationCompat
 /**
  * Foreground service that owns the MediaProjection session, runs the capture ->
  * detect -> compute-guides -> draw loop, and hosts the overlay window.
- *
- * Started with the MediaProjection permission result Intent + resultCode from MainActivity.
  */
 class OverlayService : Service() {
 
@@ -47,18 +46,25 @@ class OverlayService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
-        val resultData: Intent? = intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+        val resultData: Intent? =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent?.getParcelableExtra(EXTRA_RESULT_DATA)
+            }
 
-        if (resultCode == -1 || resultData == null) {
+        // RESULT_OK is -1. Stop only if permission was denied or data is missing.
+        if (resultCode != android.app.Activity.RESULT_OK || resultData == null) {
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val projectionManager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projectionManager =
+            getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+
         mediaProjection = projectionManager.getMediaProjection(resultCode, resultData)
 
-        // Required since Android 14: a callback must be registered before createVirtualDisplay()
-        // is called, or the system throws a SecurityException.
         mediaProjection?.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
                 stopSelf()
@@ -69,7 +75,6 @@ class OverlayService : Service() {
         addControlPanel()
 
         if (!CalibrationStore.hasCalibration(this)) {
-            // First run: walk the user through tapping the 6 pockets before showing guides.
             startCalibration()
         }
 
@@ -80,7 +85,7 @@ class OverlayService : Service() {
             captureEngine?.start()
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun processFrame(bitmap: android.graphics.Bitmap) {
@@ -88,6 +93,7 @@ class OverlayService : Service() {
             if (!bitmap.isRecycled) bitmap.recycle()
             return
         }
+
         val balls = detector.detectBalls(bitmap)
         val cue = balls.firstOrNull { it.isCueBall }
         val objectBalls = balls.filterNot { it.isCueBall }
@@ -95,7 +101,9 @@ class OverlayService : Service() {
 
         val guides = if (cue != null && pockets.isNotEmpty()) {
             TrajectoryCalculator.computeShotGuides(cue, objectBalls, pockets)
-        } else emptyList()
+        } else {
+            emptyList()
+        }
 
         overlayView?.setPockets(pockets)
         overlayView?.update(cue, guides)
@@ -104,14 +112,19 @@ class OverlayService : Service() {
     }
 
     private fun addOverlayWindow() {
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        windowManager =
+            getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
         val view = OverlayView(this)
         overlayView = view
 
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        val overlayType =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -122,17 +135,21 @@ class OverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
-        params.gravity = Gravity.TOP or Gravity.START
 
+        params.gravity = Gravity.TOP or Gravity.START
         windowManager?.addView(view, params)
     }
 
     private fun addControlPanel() {
         val wm = windowManager ?: return
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+        val overlayType =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -141,28 +158,36 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         )
+
         params.gravity = Gravity.TOP or Gravity.START
         params.x = 24
         params.y = 120
 
         val panel = ControlPanelView(
-            this, wm, params,
+            this,
+            wm,
+            params,
             onCalibrate = { startCalibration() },
             onStop = { stopSelf() }
         )
+
         controlPanel = panel
         wm.addView(panel, params)
     }
 
     private fun startCalibration() {
         if (calibrating) return
+
         calibrating = true
         val wm = windowManager ?: return
 
-        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else
-            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        val overlayType =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                @Suppress("DEPRECATION")
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -171,19 +196,25 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
+
         params.gravity = Gravity.TOP or Gravity.START
 
         val calib = CalibrationOverlay(this) { pockets ->
             CalibrationStore.savePockets(this, pockets)
             stopCalibration()
         }
+
         calibrationOverlay = calib
         wm.addView(calib, params)
     }
 
     private fun stopCalibration() {
         calibrating = false
-        calibrationOverlay?.let { windowManager?.removeView(it) }
+
+        calibrationOverlay?.let {
+            windowManager?.removeView(it)
+        }
+
         calibrationOverlay = null
         overlayView?.setPockets(CalibrationStore.loadPockets(this))
     }
@@ -191,11 +222,15 @@ class OverlayService : Service() {
     private fun buildNotification(): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
-                CHANNEL_ID, "Pool Aim Assist", NotificationManager.IMPORTANCE_LOW
+                CHANNEL_ID,
+                "Pool Aim Assist",
+                NotificationManager.IMPORTANCE_LOW
             )
+
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(channel)
         }
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Pool Aim Assist is running")
             .setContentText("Showing shot guides over the table")
@@ -206,10 +241,21 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+
         captureEngine?.stop()
-        overlayView?.let { runCatching { windowManager?.removeView(it) } }
-        controlPanel?.let { runCatching { windowManager?.removeView(it) } }
-        calibrationOverlay?.let { runCatching { windowManager?.removeView(it) } }
+
+        overlayView?.let {
+            runCatching { windowManager?.removeView(it) }
+        }
+
+        controlPanel?.let {
+            runCatching { windowManager?.removeView(it) }
+        }
+
+        calibrationOverlay?.let {
+            runCatching { windowManager?.removeView(it) }
+        }
+
         mediaProjection?.stop()
     }
 }
